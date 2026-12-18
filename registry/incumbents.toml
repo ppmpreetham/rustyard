@@ -1317,3 +1317,9 @@ id = "daisydisk"
 name = "DaisyDisk"
 apps = ["DaisyDisk"]
 os = ["macos"]
+
+[[incumbent]]
+id = "gradle"
+name = "Gradle"
+aliases = ["gradlew", "Gradle Build Tool"]
+commands = ["gradle"]

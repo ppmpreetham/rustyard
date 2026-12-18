@@ -1,0 +1,5 @@
+name = "Raddle"
+repository = "https://github.com/ppmpreetham/Raddle"
+alternatives_to = [{ name = "gradle", relation = "partial", notes = "A port of Gradle for JVM builds. Build scripts are declarative TOML, not the Groovy or Kotlin DSL, so existing build.gradle files must be rewritten. Many Gradle features are missing or behave differently; PARITY.md in the repository lists them. Keep Gradle for Android builds and for projects that rely on Gradle plugins." }]
+category = "development"
+binaries = ["raddle"]
