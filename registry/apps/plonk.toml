@@ -1,6 +1,6 @@
 name = "plonk"
 repository = "https://github.com/ppmpreetham/plonk"
-alternatives_to = [{ name = "skydive", relation = "partial", notes = "Controls your computer by voice or text with any of 29 model providers or a local model, on Windows, macOS and Linux. It takes a screenshot at each step rather than watching live screen video, and it does not work in the background." }]
+alternatives_to = [{ name = "skydive", relation = "partial", notes = "Controls your computer by voice or text with any of 29 model providers or a local model, on Windows, macOS and Linux. It takes a screenshot at each step rather than watching live screen video, and it does not work in the background.", compared_on = "macos", checked = "2026-12-19" }]
 category = "productivity"
 gui = true
 icon = "https://raw.githubusercontent.com/ppmpreetham/plonk/HEAD/assets/icon.png"
