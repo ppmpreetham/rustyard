@@ -7,11 +7,16 @@ use rustyard_core::pkgmgr::{Manager, Task};
 use rustyard_core::platform::Os;
 use rustyard_core::receipts::{self, Method};
 use rustyard_core::registry::{self, Index};
-use rustyard_core::{Result, api, bail, oxidize, pathenv, replace, search, self_update, version};
+use rustyard_core::{Result, api, bail, oxidize, pathenv, replace, search, self_install, self_update, version};
 use std::io::{IsTerminal, Write};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "https://github.com/rustyardorg/rustyard";
+const EDITION: self_update::Edition = if cfg!(feature = "gui") {
+    self_update::Edition::App
+} else {
+    self_update::Edition::Cli
+};
 
 #[derive(Parser)]
 #[command(name = "rustyard", version, about = "There's a Rust alternative for that.")]
@@ -104,8 +109,76 @@ pub enum Command {
     /// Serve the Model Context Protocol on stdin and stdout, so AI agents
     /// (Claude Code, Codex, Cursor) can search and install through Rustyard.
     Mcp,
+    /// Install or remove Rustyard itself.
+    #[command(name = "self", subcommand)]
+    SelfCmd(SelfCommand),
     /// Open the graphical interface (the default with no command).
     Gui,
+}
+
+#[derive(Subcommand)]
+pub enum SelfCommand {
+    /// Install this copy of Rustyard for your user on Windows: a fixed folder,
+    /// the Start menu, Installed apps and PATH.
+    Install,
+    /// Remove Rustyard installed with `self install`. The apps it installed
+    /// stay unless you pass --apps.
+    Uninstall {
+        /// Also uninstall every app Rustyard installed.
+        #[arg(long)]
+        apps: bool,
+    },
+}
+
+/// `rustyard self install`, also run by the setup program: what was done.
+pub(crate) fn install_self(paths: &Paths) -> Result<self_install::Installed> {
+    let Some(exe) = self_update::this_program() else {
+        bail!("cannot find where Rustyard is installed");
+    };
+    self_install::install(paths, VERSION, &exe)
+}
+
+/// Needs neither the registry nor the network.
+fn run_self(cmd: SelfCommand) -> Result<()> {
+    let paths = Paths::detect()?;
+    match cmd {
+        SelfCommand::Install => {
+            let done = install_self(&paths)?;
+            for s in done.steps {
+                println!("{s}");
+            }
+            println!("Open Rustyard from the Start menu, or run `rustyard` in a new terminal.");
+        }
+        SelfCommand::Uninstall { apps } => {
+            let mut failed = 0;
+            if apps {
+                for r in receipts::load_all(&paths) {
+                    match install::uninstall(&r, &paths, true) {
+                        Ok(out) => {
+                            println!("{} uninstalled ({} items removed).", r.name, out.removed.len());
+                            for k in out.kept {
+                                println!("  left in place, because it is not Rustyard's: {}", k.display());
+                            }
+                            if let Some(m) = out.message {
+                                println!("  {m}");
+                            }
+                        }
+                        Err(e) => {
+                            failed += 1;
+                            eprintln!("{}: {e}", r.name);
+                        }
+                    }
+                }
+            }
+            for s in self_install::uninstall(&paths)? {
+                println!("{s}");
+            }
+            if failed > 0 {
+                bail!("{failed} app(s) could not be uninstalled; see above.");
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct Ctx {
@@ -262,7 +335,15 @@ fn update_self(ctx: &Ctx, yes: bool) -> Result<()> {
     let Some(exe) = self_update::this_program() else {
         bail!("cannot find where Rustyard is installed");
     };
-    self_update::update(release, ctx.host.platform, &exe, &ctx.paths, true, &mut progress)?;
+    self_update::update(
+        release,
+        EDITION,
+        ctx.host.platform,
+        &exe,
+        &ctx.paths,
+        true,
+        &mut progress,
+    )?;
     println!("Rustyard updated to {new}.");
     Ok(())
 }
@@ -357,9 +438,13 @@ fn ask_for_a_star(ctx: &Ctx) {
 }
 
 pub fn run(cmd: Command) -> Result<()> {
+    let cmd = match cmd {
+        Command::SelfCmd(s) => return run_self(s),
+        cmd => cmd,
+    };
     let mut ctx = Ctx::new()?;
     match cmd {
-        Command::Gui => unreachable!(),
+        Command::Gui | Command::SelfCmd(_) => unreachable!(),
         Command::Mcp => return crate::mcp::serve(ctx),
         Command::Search { query, json } => {
             let q = query.join(" ");
@@ -428,12 +513,15 @@ pub fn run(cmd: Command) -> Result<()> {
             );
             let p: Vec<_> = a.meta.platforms.iter().map(|o| o.label()).collect();
             println!("  Platforms:  {}", if p.is_empty() { "–".into() } else { p.join(", ") });
+            if let Some(tested) = a.tested_summary() {
+                println!("  Tested:     {tested}");
+            }
             for alt in &a.manifest.alternatives_to {
                 println!(
                     "  Replaces:   {} ({}){}",
                     ctx.index.incumbent_name(alt.name()),
                     alt.relation().label().to_lowercase(),
-                    alt.notes().map(|n| format!(" – {n}")).unwrap_or_default()
+                    alt.notes_with_check().map(|n| format!(" – {n}")).unwrap_or_default()
                 );
             }
             let managers: Vec<String> = a

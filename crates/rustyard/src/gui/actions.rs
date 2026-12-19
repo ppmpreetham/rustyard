@@ -130,8 +130,16 @@ impl Rustyard {
         let (paths, platform) = (self.paths.clone(), self.host.platform);
         watch(
             move |report| {
-                self_update::update(&release, platform, &exe, &paths, false, &mut |p| report(p))
-                    .map_err(|e| e.to_string())
+                self_update::update(
+                    &release,
+                    self_update::Edition::App,
+                    platform,
+                    &exe,
+                    &paths,
+                    false,
+                    &mut |p| report(p),
+                )
+                .map_err(|e| e.to_string())
             },
             Message::OwnProgress,
             Message::SelfUpdated,
@@ -210,7 +218,7 @@ impl Rustyard {
                 self.shown = PAGE;
                 self.detail = None;
             }
-            Message::More => self.shown = usize::MAX,
+            Message::More => self.shown = self.shown.saturating_add(PAGE),
             Message::Resized(w) => self.width = w,
             Message::AutoUpdate(id, on) => {
                 if on {
@@ -227,17 +235,35 @@ impl Rustyard {
             }
             Message::AutoPlans(plans) => {
                 self.busy.retain(|_, s| *s != "Preparing…");
-                let (ready, held): (Vec<Plan>, Vec<Plan>) =
-                    plans.into_iter().filter_map(Result::ok).partition(install::unattended);
+                let mut errors = Vec::new();
+                let (ready, held): (Vec<Plan>, Vec<Plan>) = plans
+                    .into_iter()
+                    .filter_map(|p| p.map_err(|e| errors.push(e)).ok())
+                    .partition(install::unattended);
+                let mut parts = Vec::new();
                 if !held.is_empty() {
                     let names: Vec<&str> = held.iter().map(|p| p.name.as_str()).collect();
-                    self.notify(
-                        format!(
-                            "{} can’t update on its own (not a verified portable download). Update it from Updates.",
-                            names.join(", ")
-                        ),
-                        false,
+                    parts.push(format!(
+                        "{} can’t update on its own (not a verified portable download). Update it from Updates.",
+                        names.join(", ")
+                    ));
+                }
+                if !errors.is_empty() {
+                    let mut text = format!(
+                        "Could not prepare an automatic update: {}",
+                        errors
+                            .iter()
+                            .map(|e| e.trim_end().trim_end_matches('.'))
+                            .collect::<Vec<_>>()
+                            .join("; ")
                     );
+                    if !text.ends_with(['.', '!', '?']) {
+                        text.push('.');
+                    }
+                    parts.push(text);
+                }
+                if !parts.is_empty() {
+                    self.notify(parts.join(" "), !errors.is_empty());
                 }
                 if !ready.is_empty() {
                     return self.run_plans(ready, true, false, Vec::new(), false);
@@ -248,6 +274,10 @@ impl Rustyard {
                 self.shown = PAGE;
                 self.detail = None;
                 self.page = Page::Discover;
+            }
+            Message::Category(c) => {
+                self.category = c;
+                self.shown = PAGE;
             }
             Message::Open(id) => {
                 self.detail = Some(id.clone());
@@ -621,6 +651,30 @@ impl Rustyard {
                 return self.update(Message::Url(REPO.to_string()));
             }
             Message::SkipStar => self.answer_star(),
+            Message::InstallSelf => {
+                let Some(exe) = self.exe.clone() else {
+                    return Task::none();
+                };
+                let paths = self.paths.clone();
+                return work(
+                    move || {
+                        self_install::install(&paths, VERSION, &exe)
+                            .map(|i| i.exe)
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::SelfInstalled,
+                );
+            }
+            // Hand over to the installed copy, so the Start menu one is what runs.
+            Message::SelfInstalled(Ok(exe)) => {
+                self.answer_start_menu();
+                if std::process::Command::new(&exe).spawn().is_ok() {
+                    return iced::exit();
+                }
+                self.installable = false;
+                self.notify("Rustyard is installed. Open it from the Start menu.", false);
+            }
+            Message::SelfInstalled(Err(e)) => self.notify(e, true),
             Message::UpdateSelf => return self.update_self(),
             Message::OwnProgress(p) => {
                 if let Some(run) = &mut self.own_run {
@@ -676,7 +730,7 @@ impl Rustyard {
                     Ok(m) | Err(m) => m,
                 })
             }
-            Message::SystemTheme(mode) => self.system_dark = mode != Mode::Light,
+            Message::SystemTheme(mode) => self.system_dark = Some(mode == Mode::Dark),
             Message::Dismiss => self.notice = None,
             Message::Progress(id, p) => {
                 self.progress.insert(id, p);
