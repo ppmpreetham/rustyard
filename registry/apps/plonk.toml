@@ -16,6 +16,6 @@ asset_pattern = "plonk_*_aarch64.dmg"
 arches = ["aarch64"]
 
 [install.linux]
-type = "appimage"
-asset_pattern = "plonk_*_x86_64.AppImage"
+type = "deb"
+asset_pattern = "plonk_*_amd64.deb"
 arches = ["x86_64"]
